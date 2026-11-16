@@ -3,63 +3,63 @@
 
 #define MAX 200
 
-void main()
+static const char *suffixes[] = {"_orig", "_gray", "_blur", "_sharp", "_edge", "_reflected", "_negative"};
+
+int main(void)
 {
     char path[MAX];
-    char *outputFilename;
-    int formatIndex, filterIndex;
-    Image *img;
+    int filterIndex;
 
     printf("\nPlease enter the address of Image      : ");
-    fgets(path,200,stdin);
-    strtok(path, "\n"); // Remove trailing newline
+    if (!fgets(path, sizeof path, stdin))
+    {
+        fprintf(stderr, "Error: no path given\n");
+        return 1;
+    }
+    path[strcspn(path, "\r\n")] = '\0'; // Remove trailing newline
 
     printf("\nFilters:\n");
     printf("\nFor Original                                   enter : 0\n");
-    printf("\nFor Graystyle                                  enter : 1\n");
+    printf("\nFor Grayscale                                  enter : 1\n");
     printf("\nFor Blur                                       enter : 2\n");
     printf("\nFor Sharp                                      enter : 3\n");
-    printf("\nFor sobelEdgeDetection(currently misfuntional) enter : 4\n");
+    printf("\nFor Sobel edge detection                       enter : 4\n");
     printf("\nFor Reflector                                  enter : 5\n");
     printf("\nFor Negative                                   enter : 6\n");
     printf("\nPlease select the Filter for the Image : ");
-    scanf("%d", &filterIndex);
-
-    outputFilename = (char *)malloc(strlen(path) + 10);
-    if (!outputFilename)
+    if (scanf("%d", &filterIndex) != 1 || filterIndex < 0 || filterIndex > 6)
     {
-        fprintf(stderr, "Error: Memory allocation failed\n");
-        freeImage(img);
-        return;
+        fprintf(stderr, "\nError: invalid filter index (expected 0-6)\n");
+        return 1;
     }
 
+    Image *img = getImageData(path);
+    if (!img)
+        return 1;
+
+    // Output name: input name without its extension + suffix + ".bmp"
+    char *outputFilename = malloc(strlen(path) + 16);
+    if (!outputFilename)
+    {
+        fprintf(stderr, "Error: memory allocation failed\n");
+        freeImage(img);
+        return 1;
+    }
     strcpy(outputFilename, path);
     char *dot = strrchr(outputFilename, '.');
-    *dot = 0;
+    char *slash = strrchr(outputFilename, '/');
+    if (dot && (!slash || dot > slash))
+        *dot = '\0';
+    strcat(outputFilename, suffixes[filterIndex]);
+    strcat(outputFilename, ".bmp");
 
-    if(filterIndex==0)strcat(outputFilename, "_orig.bmp");
-    else
-    if(filterIndex==2)strcat(outputFilename, "_blur.bmp");
-    else
-    if(filterIndex==1)strcat(outputFilename, "_gray.bmp");
-    else
-    if(filterIndex==3)strcat(outputFilename, "_sharp.bmp");
-    else
-    if(filterIndex==4)strcat(outputFilename, "_edge.bmp");
-    else
-    if(filterIndex==5)strcat(outputFilename, "_reflected.bmp");
-    else
-    if(filterIndex==6)strcat(outputFilename, "_negative.bmp");
+    filter(img, filterIndex);
 
-    copy(path,outputFilename);
+    int rc = writeBMP(outputFilename, img);
+    if (rc == 0)
+        printf("\nNew filtered image has been created at %s\n", outputFilename);
 
-    img = getImageData(path);
-    if (!img)
-     return;
-
-    filter(img,filterIndex);
-
-    writeImage(path, outputFilename, formatIndex,img);
-
-    printf("\nNew filtered image has been created at %s",outputFilename);
+    free(outputFilename);
+    freeImage(img);
+    return rc == 0 ? 0 : 1;
 }

@@ -1,487 +1,153 @@
-#include"structure.h"
+#ifndef READ_WRITE_HEADER_H
+#define READ_WRITE_HEADER_H
 
-void freeImage(Image *img) {
-    if (img) {
-        if (img->pixel_value)free(img->pixel_value);
+#include "structure.h"
 
+/* Largest side we accept, so width * height * 3 never overflows. */
+#define MAX_SIDE 20000
+
+void freeImage(Image *img)
+{
+    if (img)
+    {
+        free(img->pixel_value);
+        free(img->header);
         free(img);
     }
 }
 
-void printImageFile(char *path)
+static unsigned int readLE16(const unsigned char *p)
 {
-    FILE *file=fopen(path,"rb");
-    if(!file)
-    {
-        fprintf(stderr, "Error: Unable to open file %s\n", path);    
-        return;
-    }
-
-    char c;
-    printf("|||");
-    while((c=fgetc(file))!=EOF)
-    {
-        printf("%d ",c);
-    }
-    printf("|||");
-
-
-    printf("\nImage File printed");
+    return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
 }
 
-Image *readPGM(char *path)
+static unsigned long readLE32(const unsigned char *p)
 {
-    printImageFile(path);//To be removed
-    FILE *file=fopen(path,"rb");
-    if(!file)
+    return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
+           ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
+}
+
+static int rowPadding(int width)
+{
+    return (4 - (width * 3) % 4) % 4;
+}
+
+/* Reads a 24-bit uncompressed BMP. Returns NULL (with a message) for anything else. */
+Image *getImageData(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file)
     {
-        fprintf(stderr, "Error: Unable to open file %s\n", path);    
+        fprintf(stderr, "Error: unable to open file %s\n", path);
         return NULL;
     }
 
-    char magic[3];
-    fscanf(file,"%s",magic);
-    printf("%s",magic);
-
-    if(magic[0]!='P' || (magic[1]!='5' && magic[1]!='2'))
+    unsigned char h[54];
+    if (fread(h, 1, sizeof h, file) != sizeof h || h[0] != 'B' || h[1] != 'M')
     {
-        fprintf(stderr, "Error: Not a PGM file\n");
+        fprintf(stderr, "Error: %s is not a BMP file\n", path);
         fclose(file);
         return NULL;
     }
 
-    Image *img=(Image*)malloc(sizeof(Image)); 
-    if(!img)
+    unsigned long offset = readLE32(h + 10);
+    long width = (long)(int)readLE32(h + 18);   /* signed int32 */
+    long height = (long)(int)readLE32(h + 22);  /* negative = top-down rows */
+    unsigned int bpp = readLE16(h + 28);
+    unsigned long compression = readLE32(h + 30);
+
+    if (bpp != 24 || compression != 0)
     {
-        fprintf(stderr, "Error: Memory allocation failed\n");
+        fprintf(stderr, "Error: only 24-bit uncompressed BMP is supported (this file is %u-bit%s)\n",
+                bpp, compression ? ", compressed" : "");
         fclose(file);
-        free(img);
+        return NULL;
+    }
+    if (height < 0)
+        height = -height; /* row order does not matter to the filters; header is kept as-is */
+    if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE || offset < 54 || offset > 1 << 20)
+    {
+        fprintf(stderr, "Error: invalid BMP header in %s\n", path);
+        fclose(file);
         return NULL;
     }
 
-    fscanf(file, "%d %d %d", &img->width, &img->height, &img->max_value);
-    fgetc(file); 
-
-    img->pixel_value=( unsigned char*)malloc(sizeof(unsigned char)*img->height*img->width);
-    if (!img->pixel_value) { 
-        fprintf(stderr, "Error: Memory allocation failed\n");
+    Image *img = calloc(1, sizeof(Image));
+    if (!img)
+    {
+        fprintf(stderr, "Error: memory allocation failed\n");
         fclose(file);
-        free(img); 
+        return NULL;
+    }
+    img->width = (int)width;
+    img->height = (int)height;
+    img->bytesPerPixel = 3;
+    img->header_size = (long)offset;
+
+    size_t rowBytes = (size_t)img->width * 3;
+    img->header = malloc((size_t)offset);
+    img->pixel_value = malloc(rowBytes * (size_t)img->height);
+    if (!img->header || !img->pixel_value)
+    {
+        fprintf(stderr, "Error: memory allocation failed\n");
+        fclose(file);
+        freeImage(img);
         return NULL;
     }
 
-    fread(img->pixel_value, sizeof(unsigned char), img->height * img->width, file);
-    // int i,j;
-    // for(i=0;i<img->height;i++)
-    // {
-    //     for(j=0;j<img->width;j++)
-    //         img->pixel_value[i*img->width+j]=fgetc(file);
-        
-    // }
+    /* Keep the whole header (including any extra header bytes) to write it back unchanged. */
+    if (fseek(file, 0, SEEK_SET) != 0 || fread(img->header, 1, (size_t)offset, file) != (size_t)offset)
+    {
+        fprintf(stderr, "Error: truncated BMP header in %s\n", path);
+        fclose(file);
+        freeImage(img);
+        return NULL;
+    }
+
+    int padding = rowPadding(img->width);
+    for (int i = 0; i < img->height; i++)
+    {
+        if (fread(img->pixel_value + (size_t)i * rowBytes, 1, rowBytes, file) != rowBytes ||
+            fseek(file, padding, SEEK_CUR) != 0)
+        {
+            fprintf(stderr, "Error: truncated pixel data in %s\n", path);
+            fclose(file);
+            freeImage(img);
+            return NULL;
+        }
+    }
 
     fclose(file);
     return img;
 }
 
-void writePGM(char *input,char *output,Image *img)
+/* Writes the image as a 24-bit BMP using the header read from the original file. Returns 0 on success. */
+int writeBMP(const char *path, const Image *img)
 {
-    FILE *inputFile=fopen(input,"rb");
-    if(!inputFile)
+    FILE *file = fopen(path, "wb");
+    if (!file)
     {
-        fprintf(stderr, "Error: Unable to open file %s\n", input);    
-        return ;
+        fprintf(stderr, "Error: unable to create file %s\n", path);
+        return -1;
     }
 
-    FILE *outputFile=fopen(output,"wb");
-    if(!outputFile)
+    size_t rowBytes = (size_t)img->width * 3;
+    static const unsigned char zeros[3] = {0, 0, 0};
+    int padding = rowPadding(img->width);
+    int ok = fwrite(img->header, 1, (size_t)img->header_size, file) == (size_t)img->header_size;
+
+    for (int i = 0; ok && i < img->height; i++)
     {
-        fprintf(stderr, "Error: Unable to open file %s\n", output);    
-        fclose(inputFile);
-        return;
+        ok = fwrite(img->pixel_value + (size_t)i * rowBytes, 1, rowBytes, file) == rowBytes &&
+             fwrite(zeros, 1, (size_t)padding, file) == (size_t)padding;
     }
 
-    unsigned char header[256];
-    size_t toRead=fread(header,sizeof(unsigned char),256,inputFile);
-    fwrite(header,sizeof(unsigned char),toRead,outputFile);
-
-    fwrite(img->pixel_value,sizeof(unsigned char),img->width*img->height,outputFile);
-
-    fclose(inputFile);
-    fclose(outputFile);
+    if (fclose(file) != 0 || !ok)
+    {
+        fprintf(stderr, "Error: failed to write %s\n", path);
+        return -1;
+    }
+    return 0;
 }
 
-void copy(char *input,char *output)
-{
-    FILE *inputFile=fopen(input,"rb");
-    if(!inputFile)
-    {
-        fprintf(stderr, "Error: Unable to open file %s\n", input);    
-        return;
-    }
-
-    FILE *outputFile=fopen(output,"wb+");
-    if(!outputFile)
-    {
-        fprintf(stderr, "Error: Unable to open file %s\n", output);    
-        return;
-    }
-   
-    char buffer;
-    size_t bytesRead=1;
-    while (bytesRead>0) {
-        bytesRead = fread(&buffer, 1, bytesRead, inputFile);
-        fwrite(&buffer, 1, bytesRead, outputFile);
-    }
-
-}
-
-// Function to get image data for a 24-bit BMP image
-Image *getImageData(char *input) 
-{
-    FILE *inputFile=fopen(input,"rb");
-    if(!inputFile)
-    {
-        fprintf(stderr, "Error: Unable to open file %s\n", input);    
-        return NULL;
-    }
-
-    Image *img=(Image*)malloc(sizeof(Image));
-
-    fseek(inputFile,18,SEEK_SET);
-    fread(&img->height,sizeof(int),1,inputFile);
-    fseek(inputFile,22,SEEK_SET);
-    fread(&img->width,sizeof(int),1,inputFile);
-    fseek(inputFile,28,SEEK_SET);
-    fread(&img->bytesPerPixel,sizeof(int),1,inputFile);
-
-    img->bytesPerPixel/=8;
-
-    int padding = (4 - (img->width * img->bytesPerPixel) % 4) % 4;
-    int i;
-    img->pixel_value = (unsigned char *)malloc(sizeof(unsigned char) * img->height * img->width * img->bytesPerPixel);
-    if (!img->pixel_value) {
-        fprintf(stderr, "Error: Memory allocation failed\n");
-        fclose(inputFile);
-        free(img);
-        return NULL;
-    }
-
-    fseek(inputFile, 54, SEEK_SET);
-    
-    for (i = 0; i < img->height; i++) {
-        fread(img->pixel_value + i * img->width * 3, 3, img->width, inputFile);
-        fseek(inputFile, padding, SEEK_CUR);
-    }
-
-    return img;
-}
-
-// Function to write a 24-bit BMP image
-void writeBMP(char *input,char *output, Image *img) {
-    FILE *inputFile=fopen(input,"rb");
-    if(!inputFile)
-    {
-        fprintf(stderr, "Error: Unable to open file %s\n", input);    
-        return;
-    }
-
-    FILE *output_file = fopen(output, "wb");
-    if (output_file == NULL) {
-        printf("Error opening output file.");
-        return;
-    }
-
-    // Copy the header from the input file to the output file
-    char header[54];
-    fread(header, sizeof(char), 54, inputFile);
-    fwrite(header, sizeof(char), 54, output_file);
-
-    fseek(output_file, 54, SEEK_SET);
-    int padding = (4 - (img->width * 3) % 4) % 4;
-    int i,j;
-    for (i = 0; i < img->height; i++) {
-        fwrite(img->pixel_value + i * img->width * 3, 3, img->width, output_file);
-        for (j = 0; j < padding; j++) {
-            fputc(0, output_file);
-        }
-    }
-
-    fclose(inputFile);
-    fclose(output_file);
-
-}
-
-void writeImage(char *input,char *output,int formatIndex,Image * img)
-{
-    writeBMP(input,output,img);
-}
-
-// Function to read BMP file header
-// void read_bmp_file_header(FILE *file, BMPFileHeader *file_header) {
-//     fread(&file_header->type, sizeof(unsigned short), 1, file);
-//     fread(&file_header->size, sizeof(unsigned int), 1, file);
-//     fread(&file_header->reserved1, sizeof(unsigned short), 1, file);
-//     fread(&file_header->reserved2, sizeof(unsigned short), 1, file);
-//     fread(&file_header->offset, sizeof(unsigned int), 1, file);
-// }
-
-// // Function to read BMP bitmap header
-// void read_bmp_bitmap_header(FILE *file, BMPBitmapHeader *bitmap_header) {
-//     fread(&bitmap_header->size, sizeof(unsigned int), 1, file);
-//     fread(&bitmap_header->width, sizeof(int), 1, file);
-//     fread(&bitmap_header->height, sizeof(int), 1, file);
-//     fread(&bitmap_header->planes, sizeof(unsigned short), 1, file);
-//     fread(&bitmap_header->bit_count, sizeof(unsigned short), 1, file);
-//     fread(&bitmap_header->compression, sizeof(unsigned int), 1, file);
-//     fread(&bitmap_header->bitmap_size, sizeof(unsigned int), 1, file);
-//     fread(&bitmap_header->x_resolution, sizeof(int), 1, file);
-//     fread(&bitmap_header->y_resolution, sizeof(int), 1, file);
-//     fread(&bitmap_header->colors_used, sizeof(unsigned int), 1, file);
-//     fread(&bitmap_header->colors_important, sizeof(unsigned int), 1, file);
-// }
-
-// Image *readBMP(char *path)
-// {
-//     // Open BMP file for reading
-//     FILE *file = fopen(path, "rb");
-//     if (file == NULL) {
-//         printf("Error opening file.");
-//         return NULL;
-//     }
-
-//     Image *img = (Image *)malloc(sizeof(Image));
-//     if (img == NULL) {
-//         printf("Error allocating memory for Image.");
-//         fclose(file);
-//         return NULL;
-//     }
-
-//     // Allocate memory for BMP file header
-//     img->file_header = (BMPFileHeader *)malloc(sizeof(BMPFileHeader));
-//     if (img->file_header == NULL) {
-//         printf("Error allocating memory for BMP file header.");
-//         fclose(file);
-//         free(img);
-//         return NULL;
-//     }
-
-//     // Allocate memory for BMP bitmap header
-//     img->bitmap_header = (BMPBitmapHeader *)malloc(sizeof(BMPBitmapHeader));
-//     if (img->bitmap_header == NULL) {
-//         printf("Error allocating memory for BMP bitmap header.");
-//         fclose(file);
-//         free(img->file_header);
-//         free(img);
-//         return NULL;
-//     }
-
-//     // Read BMP file header
-//     read_bmp_file_header(file, img->file_header);
-
-//     // Read BMP bitmap header
-//     read_bmp_bitmap_header(file, img->bitmap_header);
-
-//     img->color_table = (unsigned char *)malloc(img->bitmap_header->colors_used * 4);
-//     if (img->color_table == NULL) {
-//         printf("Error allocating memory for color table.");
-//         fclose(file);
-//         free(img->file_header);
-//         free(img->bitmap_header);
-//         free(img);
-//         return NULL;
-//     }
-
-//     // Read color table
-//     fread(img->color_table, sizeof(unsigned char), img->bitmap_header->colors_used * 4, file);
-
-//     img->pixel_value = (unsigned char *)malloc(img->bitmap_header->bitmap_size);
-//     if (img->pixel_value == NULL) {
-//         printf("Error allocating memory for pixel data.");
-//         fclose(file);
-//         free(img->file_header);
-//         free(img->bitmap_header);
-//         free(img->color_table);
-//         free(img);
-//         return NULL;
-//     }
-
-//     // Read image data
-//     fread(img->pixel_value, sizeof(unsigned char), img->bitmap_header->bitmap_size, file);
-
-//     fclose(file);
-//     return img;
-// }
-
-// void writeBMP(char *input,char *output,Image *img)
-// {
-//     // Open BMP file for writing
-//     FILE *output_file = fopen(output, "wb");
-//     if (output_file == NULL) {
-//         printf("Error opening output file.");
-//         return;
-//     }
-
-//     // Write BMP file header
-//     fwrite(img->file_header, sizeof(BMPFileHeader), 1, output_file);
-
-//     // Write BMP bitmap header
-//     fwrite(img->bitmap_header, sizeof(BMPBitmapHeader), 1, output_file);
-
-//     // Write color table
-//     fwrite(img->color_table, sizeof(unsigned char), (img->bitmap_header)->colors_used * 4, output_file);
-
-//     // Write image data
-//     fwrite(img->pixel_value, sizeof(unsigned char), img->bitmap_header->bitmap_size, output_file);
-
-//     // Close output file after writing
-//     fclose(output_file);
-
-//     // Free allocated memory
-//     // free(image_data);
-
-// }
-
-// Image *readBMP(char *path)
-// {
-//     printImageFile(path);//To be removed
-//     FILE *file=fopen(path,"rb");
-//     if(!file)
-//     {
-//         fprintf(stderr, "Error: Unable to open file |%s|\n", path);    
-//         return NULL;
-//     }
-
-//     Image *img=(Image*)malloc(sizeof(Image)); 
-//     if(!img)
-//     {
-//         fprintf(stderr, "Error: Memory allocation failed\n");
-//         fclose(file);
-//         free(img);
-//         return NULL;
-//     }
-
-//     fseek(file,18,SEEK_SET);
-//     fread(&img->width,sizeof(int),1,file);
-//     fseek(file,22,SEEK_SET);
-//     fread(&img->height,sizeof(int),1,file);
-//     fseek(file,28,SEEK_SET);
-//     fread(&img->bytesPerPixel,sizeof(int),1,file);
-
-//     img->bytesPerPixel/=8;
-//     printf(" %d %d %d",img->height,img->width,img->bytesPerPixel);
-//     int bytesperpixel=img->bytesPerPixel;
-
-//     img->pixel_value=( unsigned char*)malloc(sizeof(unsigned char)*img->height*img->width*bytesperpixel);
-//     if (!img->pixel_value) 
-//     {
-//         fprintf(stderr, "Error: Memory allocation failed\n");
-//         fclose(file);
-//         free(img);
-//         return NULL;
-//     }
-
-//     fseek(file,54,SEEK_SET);
-
-//     fread(img->pixel_value,sizeof(unsigned char),img->width*img->height*bytesperpixel,file);
-//     fclose(file);
-//     return img;
-// }
-
-// void writeBMP(char *input,char *output,Image *img)
-// {
-//     FILE *inputFile=fopen(input,"rb");
-//     if(!inputFile)
-//     {
-//         fprintf(stderr, "Error: Unable to open file %s\n", input);    
-//         return;
-//     }
-
-//     FILE *outputFile=fopen(output,"wb");
-//     if(!outputFile)
-//     {
-//         fprintf(stderr, "Error: Unable to open file %s\n", output);    
-//         return;
-//     }
-
-//     char header[54];
-
-//     fread(header,sizeof(unsigned char),54,inputFile);
-//     fwrite(header,sizeof(unsigned char),54,outputFile);
-    
-//     int padding = (4 - (img->width * 3) % 4)%4;
-
-//     int i;
-//     for(i=0;i<img->height;i++)
-//     {
-//         fwrite(&img->pixel_value[i*img->width*3],sizeof(unsigned char),img->width*3,outputFile);
-//         unsigned char *padding_data=(unsigned char*)calloc(padding,sizeof(unsigned char));
-
-//         fwrite(padding_data,sizeof(unsigned char),padding,outputFile);
-//     }
-//     fclose(inputFile);
-//     fclose(outputFile);
-// }
-
-// Image *getImageData(char *input)
-// {
-//     FILE *inputFile=fopen(input,"rb");
-//     if(!inputFile)
-//     {
-//         fprintf(stderr, "Error: Unable to open file %s\n", input);    
-//         return NULL;
-//     }
-
-//     Image *img=(Image*)malloc(sizeof(Image));
-
-//     fseek(inputFile,18,SEEK_SET);
-//     fread(&img->height,sizeof(int),1,inputFile);
-//     fseek(inputFile,22,SEEK_SET);
-//     fread(&img->width,sizeof(int),1,inputFile);
-//     fseek(inputFile,28,SEEK_SET);
-//     fread(&img->bytesPerPixel,sizeof(int),1,inputFile);
-
-
-//     fseek(inputFile, 0, SEEK_END); // move the file pointer to the end of the file
-//     // long sizeInBytes = ftell(inputFile); // get the current position of the file pointer
-//     long sizeInBytes = img->height*img->width*img->bytesPerPixel+54; // get the current position of the file pointer
-
-//     img->pixel_value=( unsigned char*)malloc(sizeof(unsigned char)*sizeInBytes-54);
-//     fseek(inputFile,54,SEEK_SET);
-//     fread(img->pixel_value,sizeof(unsigned char),sizeInBytes-54,inputFile);
-
-//     // char buffer;
-//     // int i=0;
-//     // // while ((buffer = fgetc(inputFile))!=EOF)
-//     // while(i<sizeInBytes-54)
-//     // {   
-//     //     buffer=fgetc(inputFile);
-//     //     img->pixel_value[i]=buffer;
-//     //     i++;
-//     // }
-    
-//     fclose(inputFile);
-//     return img;
-// }
-
-// void writeBMP(char *output,Image *img)
-// {
-//     FILE *outputFile=fopen(output,"wb");
-//     if(!outputFile)
-//     {
-//         fprintf(stderr, "Error: Unable to open file %s\n", output);    
-//         return;
-//     }
-
-//     int i;
-
-//     fseek(outputFile, 0, SEEK_END); // move the file pointer to the end of the file
-//     // long sizeInBytes = ftell(outputFile); // get the current position of the file pointer
-//     long sizeInBytes = img->height*img->width*img->bytesPerPixel+54; // get the current position of the file pointer
-
-
-//     fseek(outputFile,54,SEEK_SET);
-//     fwrite(img->pixel_value,sizeof(unsigned char),sizeInBytes-54,outputFile);
-
-//     fclose(outputFile);
-// }
-
+#endif
