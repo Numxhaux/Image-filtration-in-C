@@ -1,5 +1,8 @@
-#include"structure.h"
-#include<math.h>
+#ifndef FILTERS_H
+#define FILTERS_H
+
+#include "structure.h"
+#include <math.h>
 
 void grayscale(Image *img)
 {
@@ -66,7 +69,11 @@ void sharp(Image *img)
     int i,j,k,sum,m,n;
     int dataLen=img->height*img->width*img->bytesPerPixel;
     unsigned char *tmp=(unsigned char*)malloc(sizeof(unsigned char)*dataLen);
-    memcpy(tmp, img->pixel_value, dataLen); 
+    if (tmp == NULL) {
+        fprintf(stderr, "Failed to allocate memory\n");
+        return;
+    }
+    memcpy(tmp, img->pixel_value, dataLen);
     int mask[3][3] = {{-1, -1, -1},
                       {-1,  9, -1},
                       {-1, -1, -1}};
@@ -97,6 +104,10 @@ void reflector(Image *img)
     int dataLen=img->height*img->width*img->bytesPerPixel;
     int i,j,k;
     unsigned char *tmp=(unsigned char*)malloc(sizeof(unsigned char)*dataLen);
+    if (tmp == NULL) {
+        fprintf(stderr, "Failed to allocate memory\n");
+        return;
+    }
     memcpy(tmp,img->pixel_value,dataLen);
 
     for(i=0;i<img->height;i++)
@@ -111,51 +122,46 @@ void reflector(Image *img)
 }
 
 void sobelEdgeDetection(Image *img)
-{   
-    // Sobel kernels
+{
+    // Sobel kernels, applied to the luminance (grayscale) of each pixel:
     // Sobel_X = [-1, 0, 1; -2, 0, 2; -1, 0, 1]
     // Sobel_Y = [-1, -2, -1; 0, 0, 0; 1, 2, 1]
+    static const int kx[3][3] = {{-1, 0, 1}, {-2, 0, 2}, {-1, 0, 1}};
+    static const int ky[3][3] = {{-1, -2, -1}, {0, 0, 0}, {1, 2, 1}};
 
-    int dataLen=img->height*img->width*img->bytesPerPixel;
-    int i,j,k,sum;
-    int Gx,Gy;
-    int G;
-    unsigned char *tmp=(unsigned char*)malloc(sizeof(unsigned char)*dataLen);
-    memcpy(tmp,img->pixel_value,dataLen);
+    int w = img->width, h = img->height, bpp = img->bytesPerPixel;
+    int i, j, k, m, n;
+    unsigned char *lum = (unsigned char*)malloc((size_t)w * h);
+    if (lum == NULL) {
+        fprintf(stderr, "Failed to allocate memory\n");
+        return;
+    }
 
-    for(i=1;i<img->height-1;i++)
-    {
-        for(j=1;j<img->width-1;j++)
-        {
-            for(k=0;k<img->bytesPerPixel;k++)
-            {
-                Gx= tmp[(i - 1) * img->width * img->bytesPerPixel + (j - 1) * img->bytesPerPixel + k]*(-1) +
-                    tmp[(i - 1) * img->width * img->bytesPerPixel + j * img->bytesPerPixel + k]*(0) +
-                    tmp[(i - 1) * img->width * img->bytesPerPixel + (j + 1) * img->bytesPerPixel + k]*(1) +
-                    tmp[i * img->width * img->bytesPerPixel + (j - 1) * img->bytesPerPixel + k]*(-2) +
-                    tmp[i * img->width * img->bytesPerPixel + j * img->bytesPerPixel + k]*(0) +
-                    tmp[i * img->width * img->bytesPerPixel + (j + 1) * img->bytesPerPixel + k]*(2) +
-                    tmp[(i + 1) * img->width * img->bytesPerPixel + (j - 1) * img->bytesPerPixel + k]*(-1) +
-                    tmp[(i + 1) * img->width * img->bytesPerPixel + j * img->bytesPerPixel + k]*(0) +
-                    tmp[(i + 1) * img->width * img->bytesPerPixel + (j + 1) * img->bytesPerPixel + k]*(1);
+    // Luminance from BGR (BMP stores blue, green, red).
+    for (i = 0; i < w * h; i++) {
+        const unsigned char *p = img->pixel_value + (size_t)i * bpp;
+        lum[i] = (unsigned char)((114 * p[0] + 587 * p[1] + 299 * p[2]) / 1000);
+    }
 
-                Gy= tmp[(i - 1) * img->width * img->bytesPerPixel + (j - 1) * img->bytesPerPixel + k]*(-1) +
-                    tmp[(i - 1) * img->width * img->bytesPerPixel + j * img->bytesPerPixel + k]*(-2) +
-                    tmp[(i - 1) * img->width * img->bytesPerPixel + (j + 1) * img->bytesPerPixel + k]*(-1) +
-                    tmp[i * img->width * img->bytesPerPixel + (j - 1) * img->bytesPerPixel + k]*(0) +
-                    tmp[i * img->width * img->bytesPerPixel + j * img->bytesPerPixel + k]*(0) +
-                    tmp[i * img->width * img->bytesPerPixel + (j + 1) * img->bytesPerPixel + k]*(0) +
-                    tmp[(i + 1) * img->width * img->bytesPerPixel + (j - 1) * img->bytesPerPixel + k]*(1) +
-                    tmp[(i + 1) * img->width * img->bytesPerPixel + j * img->bytesPerPixel + k]*(2) +
-                    tmp[(i + 1) * img->width * img->bytesPerPixel + (j + 1) * img->bytesPerPixel + k]*(1);
-
-                G=sqrt(Gx*Gx+Gy*Gy);
-                G = (G > 255) ? 255 : G;
-                img->pixel_value[i * img->width * img->bytesPerPixel + j * img->bytesPerPixel + k]=G;
+    for (i = 0; i < h; i++) {
+        for (j = 0; j < w; j++) {
+            int G = 0;
+            if (i > 0 && i < h - 1 && j > 0 && j < w - 1) {
+                int Gx = 0, Gy = 0;
+                for (m = -1; m <= 1; m++)
+                    for (n = -1; n <= 1; n++) {
+                        int v = lum[(i + m) * w + (j + n)];
+                        Gx += kx[m + 1][n + 1] * v;
+                        Gy += ky[m + 1][n + 1] * v;
+                    }
+                G = (int)sqrt((double)(Gx * Gx + Gy * Gy));
+                if (G > 255) G = 255;
             }
+            for (k = 0; k < bpp; k++)
+                img->pixel_value[((size_t)i * w + j) * bpp + k] = (unsigned char)G;
         }
     }
-    free(tmp);
+    free(lum);
 }
 
 void negativeImage(Image *img)
@@ -189,24 +195,4 @@ void filter(Image *img,int filterIndex)
         negativeImage(img);
 }
 
-// void blur(Image *img) {
-//     int dataLen = img->height * img->width * img->bytesPerPixel;
-//     unsigned char *tmp = (unsigned char*)malloc(sizeof(unsigned char) * dataLen);
-//     memcpy(tmp, img->pixel_value, dataLen);
-
-//     for (int i = 1; i < img->height - 1; i++) {
-//         for (int j = 1; j < img->width - 1; j++) {
-//             for (int k = 0; k < img->bytesPerPixel; k++) {
-//                 int sum = 0;
-//                 for (int di = -1; di <= 1; di++) {
-//                     for (int dj = -1; dj <= 1; dj++) {
-//                         sum += tmp[(i + di) * img->width * img->bytesPerPixel + (j + dj) * img->bytesPerPixel + k];
-//                     }
-//                 }
-//                 img->pixel_value[i * img->width * img->bytesPerPixel + j * img->bytesPerPixel + k] = sum / 9;
-//             }
-//         }
-//     }
-
-//     free(tmp);
-// }
+#endif
