@@ -1,0 +1,12 @@
+imgfilter
+*.exe
+*.o
+build/
+# filter outputs written next to the input
+*_orig.bmp
+*_gray.bmp
+*_blur.bmp
+*_sharp.bmp
+*_edge.bmp
+*_reflected.bmp
+*_negative.bmp
