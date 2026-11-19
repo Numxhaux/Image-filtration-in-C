@@ -1,76 +1,68 @@
-# Image Filtration Program
+# Image filtration in C
 
-This document provides a comprehensive overview of the image filtration program, including explanations of the implemented filters and usage instructions.
+A small command-line program that applies one of six filters to a 24-bit BMP image, written in plain C with no dependencies.
 
-## Installation
+This was my first-year (2024) learning project. It is kept public as a readable example of reading a BMP file by hand and running 3×3 convolution kernels over it. It is not a general-purpose image library.
 
-The program requires no specific installation process. You can compile the source code (image_filtration.c) using a C compiler like GCC and then execute the generated binary.
+![The six filters applied to the sample snail image](docs/filters.png)
 
-## Usage
+## Build and run
 
-1. Compile the code:
-
-```bash
-gcc b23cs1032.c -o b23cs1032
-```
-
-2. Run the program:
+Needs a C11 compiler and `make`.
 
 ```bash
-./b23cs1032
+make
+./imgfilter
 ```
 
-The program will prompt you for the following information:
+The program asks for an image path and a filter number:
 
-- Image Format: Choose the format of your image (1 for PGM, 2 for BMP).
-- Filter Selection: Select the desired filter by entering the corresponding number:
-    1. Grayscale
-    2. Blur
-    3. Sharpen
-    4. Sobel Edge Detection
-    5. Reflect (mirror image horizontally)
-    6. Negative
+| # | Filter | How it works |
+|---|---|---|
+| 0 | Original | Writes the image back unchanged |
+| 1 | Grayscale | Average of the three channels |
+| 2 | Blur | 3×3 box blur |
+| 3 | Sharpen | 3×3 kernel, centre 9 and neighbours −1 |
+| 4 | Sobel edges | Sobel X/Y kernels on the luminance, gradient magnitude |
+| 5 | Reflect | Mirrors the image horizontally |
+| 6 | Negative | 255 − value for every channel |
 
-The program will process the image with the chosen filter and create a new file with the original filename appended with "_new" and the corresponding format extension (".pgm" or ".bmp").
+The result is written next to the input with a suffix, for example `samples/snail.bmp` → `samples/snail_edge.bmp`.
 
-## Known Issues
+You can also pipe the answers in:
 
-Currently, some filters may not work as expected on all the images due to the different bit makeup of each image. The filters have been designed with a certain bit makeup in mind, and images that do not match this makeup may not be processed correctly. I will be working on making the filters more robust to handle a wider range of images.
-Other than 24 bit BMP type format file other formats are not supported currently as their data makeup is very complex.
+```bash
+printf 'samples/snail.bmp\n4\n' | ./imgfilter
+```
 
-## Features
+## Tests
 
-- **Read and Write Images**: The project can read and write images in 24 bit BMP formats. The `getImageData` function reads an image from a file and stores pixel data  in an `Image` object. The `writeImage` function writes an image from an `Image` object to a file.
+```bash
+make check
+```
 
-- **Image Filtration**: The project includes a function to apply a filter to an image and save the filtered image as a new file. The `filter` function applies a filter to an `Image` object, and the filtered image is saved with a `_new` suffix added to the original file name.
+This builds with AddressSanitizer and UBSan, runs every filter on every image in `samples/`, checks that filter 0 reproduces a padded image byte for byte, and checks that an 8-bit BMP is rejected. CI runs the same target.
 
-- **Grayscale Filter**: The project includes a grayscale filter that can convert a color image to grayscale.
+## Limits
 
-- **Blur Filter**: The project includes a blur filter that can blur an image.
+- Only **24-bit uncompressed BMP** is supported. Other files (8-bit palette BMPs, compressed BMPs, PNG, JPEG) are rejected with an error message.
+- The border pixels are left unchanged by blur and sharpen, and set to black by Sobel.
+- The menu is interactive; there are no command-line flags.
 
-- **Sharp Filter**: The project includes a sharp filter that can sharpen an image.
+## Code layout
 
-- **Sobel Edge Detection Filter**: The project includes a Sobel edge detection filter that can detect edges in an image.
+- `main.c`: the menu and output file naming.
+- `read_write_header.h`: reading and writing 24-bit BMP files (header parsing, row padding).
+- `filters.h`: the six filters.
+- `structure.h`: the `Image` struct.
 
-- **Reflector Filter**: The project includes a reflector filter that can reflect an image.
+## Resources used
 
-- **Negative Filter**: The project includes a negative filter that can make the colors complementary an image.
+- [abhijitnathwani/image-processing](https://github.com/abhijitnathwani/image-processing) and the accompanying [blog post](https://abhijitnathwani.github.io/blog/2017/12/19/Introduction-to-Image-Processing-using-C)
+- Dwayne Phillips, [*Image Processing in C*](https://homepages.inf.ed.ac.uk/rbf/BOOKS/PHILLIPS/cips2ed.pdf)
+- [CS50 pset4 filter discussion on Code Review Stack Exchange](https://codereview.stackexchange.com/questions/240836/cs50-pset4-filter-image-filters-in-c)
+- [skobki.com: apply a filter to an image in C](https://skobki.com/en/c-language-apply-a-filter-to-an-image/)
 
-## Resources Used
+## License
 
-- **Github Repositories**: eg-
-[Github](https://github.com/abhijitnathwani/image-processing)
-
-- **Books**: eg-
-[Link to Book](https://homepages.inf.ed.ac.uk/rbf/BOOKS/PHILLIPS/cips2ed.pdf)
-
-- **Websites**: eg-
-[Site](https://codereview.stackexchange.com/questions/240836/cs50-pset4-filter-image-filters-in-c)
-
-
-- **Blogs**: eg-
-[Blog](https://abhijitnathwani.github.io/blog/2017/12/19/Introduction-to-Image-Processing-using-C)
-
-- **Other References**: eg-
-[Reference](https://skobki.com/en/c-language-apply-a-filter-to-an-image/#google_vignette)
-
+MIT. See [LICENSE](LICENSE).
