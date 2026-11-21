@@ -1,39 +1,39 @@
 # Image filtration in C
 
-A small command-line program that applies one of six filters to a 24-bit BMP image, written in plain C with no dependencies.
+[![CI](https://github.com/lakshyajain-0291/Image-filtration-in-C/actions/workflows/ci.yml/badge.svg)](https://github.com/lakshyajain-0291/Image-filtration-in-C/actions/workflows/ci.yml)
 
-This was my first-year (2024) learning project. It is kept public as a readable example of reading a BMP file by hand and running 3×3 convolution kernels over it. It is not a general-purpose image library.
+A tiny, dependency-free image filter tool in plain C. It reads a 24-bit BMP by hand (no image library), runs a 3×3 kernel or pixel operation over it, and writes the result back as a BMP.
 
-![The six filters applied to the sample snail image](docs/filters.png)
+The code is small enough to read in one sitting, which makes it useful as a reference for BMP parsing (headers, row padding, bottom-up rows) and simple convolution.
 
-## Build and run
+![Every filter applied to the sample snail image](docs/filters.png)
 
-Needs a C11 compiler and `make`.
+## Quick start
+
+Needs a C11 compiler and `make`. Linux and macOS work out of the box. On Windows, use MSYS2/MinGW or WSL.
 
 ```bash
+git clone https://github.com/lakshyajain-0291/Image-filtration-in-C.git
+cd Image-filtration-in-C
 make
-./imgfilter
+./imgfilter edge samples/snail.bmp            # writes samples/snail_edge.bmp
+./imgfilter blur samples/snail.bmp out.bmp    # choose the output name
+./imgfilter                                   # interactive menu
 ```
 
-The program asks for an image path and a filter number:
+## Filters
 
-| # | Filter | How it works |
+| # | Name | What it does |
 |---|---|---|
-| 0 | Original | Writes the image back unchanged |
-| 1 | Grayscale | Average of the three channels |
-| 2 | Blur | 3×3 box blur |
-| 3 | Sharpen | 3×3 kernel, centre 9 and neighbours −1 |
-| 4 | Sobel edges | Sobel X/Y kernels on the luminance, gradient magnitude |
-| 5 | Reflect | Mirrors the image horizontally |
-| 6 | Negative | 255 − value for every channel |
+| 0 | `orig` | Writes the image back unchanged |
+| 1 | `gray` | Grayscale: average of the three channels |
+| 2 | `blur` | 3×3 box blur |
+| 3 | `sharp` | 3×3 sharpen kernel (centre 9, neighbours −1) |
+| 4 | `edge` | Sobel X/Y kernels on the luminance, gradient magnitude |
+| 5 | `reflect` | Mirrors the image horizontally |
+| 6 | `negative` | 255 − value for every channel |
 
-The result is written next to the input with a suffix, for example `samples/snail.bmp` → `samples/snail_edge.bmp`.
-
-You can also pipe the answers in:
-
-```bash
-printf 'samples/snail.bmp\n4\n' | ./imgfilter
-```
+`./imgfilter --list` prints the same table.
 
 ## Tests
 
@@ -41,23 +41,38 @@ printf 'samples/snail.bmp\n4\n' | ./imgfilter
 make check
 ```
 
-This builds with AddressSanitizer and UBSan, runs every filter on every image in `samples/`, checks that filter 0 reproduces a padded image byte for byte, and checks that an 8-bit BMP is rejected. CI runs the same target.
+This builds with AddressSanitizer and UBSan, then:
+- runs every filter on every image in `samples/` and compares the outputs with the hashes in `tests/golden.sha256`;
+- checks that `orig` reproduces a padded image byte for byte;
+- checks that an unsupported 8-bit BMP is rejected with an error;
+- checks the interactive menu.
+
+CI runs the same target on every push and pull request. If you change a filter on purpose, run `make golden` and commit the new hashes.
 
 ## Limits
 
-- Only **24-bit uncompressed BMP** is supported. Other files (8-bit palette BMPs, compressed BMPs, PNG, JPEG) are rejected with an error message.
-- The border pixels are left unchanged by blur and sharpen, and set to black by Sobel.
-- The menu is interactive; there are no command-line flags.
+- Only **24-bit uncompressed BMP** is supported. Anything else (8-bit palette BMPs, compressed BMPs, PNG, JPEG) is rejected with a clear error. To convert an image first: `convert in.png -type TrueColor BMP3:in.bmp` (ImageMagick).
+- Blur and sharpen leave the 1-pixel border unchanged; Sobel sets it to black.
 
 ## Code layout
 
-- `main.c`: the menu and output file naming.
-- `read_write_header.h`: reading and writing 24-bit BMP files (header parsing, row padding).
-- `filters.h`: the six filters.
-- `structure.h`: the `Image` struct.
+| File | Contents |
+|---|---|
+| `main.c` | Command line, interactive menu, output naming |
+| `read_write_header.h` | Reading and writing 24-bit BMP files |
+| `filters.h` | The filters |
+| `structure.h` | The `Image` struct |
+| `tests/golden.sha256` | Expected output hashes for `make check` |
 
-## Resources used
+## Contributing
 
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Issues labelled `good first issue` are small and self-contained.
+
+## Background
+
+This started in 2024 as my first-year C project at IIT Jodhpur. It has since been cleaned up: the header parsing was rewritten, the crash bugs were fixed, Sobel was corrected, and a command line, tests and CI were added.
+
+Resources that helped:
 - [abhijitnathwani/image-processing](https://github.com/abhijitnathwani/image-processing) and the accompanying [blog post](https://abhijitnathwani.github.io/blog/2017/12/19/Introduction-to-Image-Processing-using-C)
 - Dwayne Phillips, [*Image Processing in C*](https://homepages.inf.ed.ac.uk/rbf/BOOKS/PHILLIPS/cips2ed.pdf)
 - [CS50 pset4 filter discussion on Code Review Stack Exchange](https://codereview.stackexchange.com/questions/240836/cs50-pset4-filter-image-filters-in-c)
